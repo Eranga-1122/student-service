@@ -1,7 +1,6 @@
 
 package com.ousl.student_service;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
@@ -10,34 +9,43 @@ import java.util.List;
 @RequestMapping("/api/students")
 public class StudentController {
 
-    @Autowired
-    private StudentRepository repository;
+    private final StudentRepository repository;
+
+    public StudentController(StudentRepository repository) {
+        this.repository = repository;
+    }
 
     // READ - Get all students
     @GetMapping
-    public List<Student> getAllStudents() {
-        return repository.findAll();
+    public List<StudentDto> getAllStudents() {
+        return repository.findAll()
+                .stream()
+                .map(StudentDto::fromEntity)
+                .toList();
     }
 
     // CREATE - Add a student
     @PostMapping
-    public Student createStudent(@RequestBody Student student) {
-        return repository.save(student);
+    public StudentDto createStudent(@RequestBody StudentDto input) {
+        Student student = new Student(input.name(), input.email());
+        Student saved = repository.save(student);
+
+        return StudentDto.fromEntity(saved);
     }
 
     // UPDATE - Update an existing student
     @PutMapping("/{id}")
-    public ResponseEntity<Student> updateStudent(
+    public ResponseEntity<StudentDto> updateStudent(
             @PathVariable Long id,
-            @RequestBody Student updatedStudent) {
+            @RequestBody StudentDto input) {
 
         return repository.findById(id)
                 .map(student -> {
-                    student.setName(updatedStudent.getName());
-                    student.setEmail(updatedStudent.getEmail());
+                    student.setName(input.name());
+                    student.setEmail(input.email());
 
-                    Student savedStudent = repository.save(student);
-                    return ResponseEntity.ok(savedStudent);
+                    Student saved = repository.save(student);
+                    return ResponseEntity.ok(StudentDto.fromEntity(saved));
                 })
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
