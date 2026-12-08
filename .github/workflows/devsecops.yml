@@ -1,44 +1,85 @@
+
 name: DevSecOps CI/CD Pipeline
 
 on:
   push:
-    branches: [ "main", "master" ]
-  pull_request:
-    branches: [ "main", "master" ]
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
 
 jobs:
   build-and-security-scan:
     runs-on: ubuntu-latest
 
     steps:
-    - name: Checkout Code
-      uses: actions/checkout@v3
+      # Step 1: Checkout Source Code
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-    - name: Set up JDK 17
-      uses: actions/setup-java@v3
-      with:
-        java-version: '17'
-        distribution: 'temurin'
-        cache: maven
+      # Step 2: Set up Java 17
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
 
-    - name: Build with Maven
-      run: mvn clean package -DskipTests
+      # Step 3: Maven Build and Unit Tests
+      - name: Build and Run Unit Tests
+        run: mvn -B clean package -Dtest=StudentControllerTest
 
-    - name: Run Trivy Vulnerability Scanner (FS Scan)
-      uses: aquasecurity/trivy-action@master
-      with:
-        scan-type: 'fs'
-        ignore-unfixed: true
-        format: 'table'
-        severity: 'CRITICAL,HIGH'
+      # Step 4: SonarCloud Analysis and Quality Gate
+      - name: SonarCloud Security Analysis
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+            -Dsonar.host.url=https://sonarcloud.io \
+            -Dsonar.organization="${{ vars.SONAR_ORGANIZATION }}" \
+            -Dsonar.projectKey="${{ vars.SONAR_PROJECT_KEY }}" \
+            -Dsonar.qualitygate.wait=true
 
-    - name: Build Docker Image
-      run: |
-        docker build -t student-service:latest .
+      # Step 5: Docker Image Build with Git SHA
+      - name: Build Docker Image
+        run: |
+          docker build -t student-service:${{ github.sha }} .
 
-    - name: Run Trivy Docker Image Scan
-      uses: aquasecurity/trivy-action@master
-      with:
-        image-ref: 'student-service:latest'
-        format: 'table'
-        severity: 'CRITICAL,HIGH'
+      # Step 6: Trivy Container Vulnerability Scan
+      - name: Run Trivy Docker Image Scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: 'student-service:${{ github.sha }}'
+          format: 'table'
+          severity: 'CRITICAL'
+          exit-code: '1'
+          ignore-unfixed: false
+
+      # Step 7: Authenticate to AWS
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ap-southeast-2
+
+      # Step 8: Login to Amazon ECR
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Step 9: Push Validated Docker Image to ECR
+      - name: Push Docker Image to Amazon ECR
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker tag student-service:${IMAGE_TAG} \
+            ${REGISTRY}/${REPOSITORY}:${IMAGE_TAG}
+
+          docker push \
+            ${REGISTRY}/${REPOSITORY}:${IMAGE_TAG}
